@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-brand-50:  oklch(0.97 0.02 285);
+  --color-brand-100: oklch(0.93 0.04 285);
+  --color-brand-200: oklch(0.86 0.08 285);
+  --color-brand-300: oklch(0.78 0.13 285);
+  --color-brand-400: oklch(0.70 0.17 285);
+  --color-brand-500: oklch(0.62 0.20 285);
+  --color-brand-600: oklch(0.55 0.20 285);
+  --color-brand-700: oklch(0.47 0.18 285);
+  --color-brand-800: oklch(0.38 0.14 285);
+  --color-brand-900: oklch(0.28 0.10 285);
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background: #0a0a0c;
+  color: oklch(0.94 0.005 285);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overscroll-behavior: none;
+}
+
+/* Custom scrollbar */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: oklch(0.30 0.005 285);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: oklch(0.40 0.005 285); background-clip: padding-box; border: 2px solid transparent; }
+
+/* Subtle animated background grid for landing/auth */
+.bg-grid {
+  background-image:
+    radial-gradient(ellipse 80% 60% at 50% -10%, oklch(0.30 0.10 285 / 0.35), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 90% 110%, oklch(0.30 0.12 200 / 0.20), transparent 60%),
+    linear-gradient(to right, oklch(1 0 0 / 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(1 0 0 / 0.04) 1px, transparent 1px);
+  background-size: auto, auto, 56px 56px, 56px 56px;
+  background-position: center, center, center, center;
+}
+
+/* Message fade-in animation */
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-msg-in { animation: msg-in 250ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in { animation: fade-in 200ms ease-out both; }
+
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up { animation: slide-up 300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* Thinking dots */
+@keyframes pulse-dot {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1); }
+}
+.dot-1 { animation: pulse-dot 1.2s ease-in-out 0s infinite; }
+.dot-2 { animation: pulse-dot 1.2s ease-in-out 0.15s infinite; }
+.dot-3 { animation: pulse-dot 1.2s ease-in-out 0.3s infinite; }
+

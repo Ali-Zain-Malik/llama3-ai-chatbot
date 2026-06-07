@@ -1,0 +1,67 @@
+import { useSelector } from 'react-redux'
+import ThinkingDots from './ThinkingDots'
+import FeedbackPanel from './FeedbackPanel'
+import { selectUser } from '../../redux/authSlice'
+import { cn } from '../../lib/cn'
+
+function AssistantAvatar() {
+  return (
+    <div className="shrink-0 w-8 h-8 rounded-lg bg-gradient-to-br from-brand-400 via-brand-500 to-brand-700 ring-1 ring-white/10 grid place-items-center shadow-md shadow-brand-900/30">
+      <svg viewBox="0 0 24 24" className="w-4 h-4 text-white" fill="currentColor">
+        <path d="M12 2.5c.7 0 1.3.5 1.5 1.2l.6 2.4a3 3 0 0 0 2.3 2.3l2.4.6a1.6 1.6 0 0 1 0 3.1l-2.4.6a3 3 0 0 0-2.3 2.3l-.6 2.4a1.6 1.6 0 0 1-3.1 0l-.6-2.4a3 3 0 0 0-2.3-2.3l-2.4-.6a1.6 1.6 0 0 1 0-3.1l2.4-.6A3 3 0 0 0 9.9 6.1l.6-2.4c.2-.7.8-1.2 1.5-1.2Z" />
+      </svg>
+    </div>
+  )
+}
+
+function UserAvatar({ user }) {
+  if (user?.profile_picture) {
+    return <img src={user.profile_picture} alt="" className="shrink-0 w-8 h-8 rounded-lg ring-1 ring-white/10 object-cover" />
+  }
+  const initial = (user?.name || user?.email || '?').trim().charAt(0).toUpperCase()
+  return (
+    <div className="shrink-0 w-8 h-8 rounded-lg bg-zinc-800 ring-1 ring-white/10 grid place-items-center text-zinc-200 text-sm font-medium">
+      {initial}
+    </div>
+  )
+}
+
+export default function MessageBubble({ message, streaming, feedback, onFeedbackSaved }) {
+  const user = useSelector(selectUser)
+  const isUser = message.role === 'user'
+  const isEmpty = !message.content || message.content.length === 0
+  const isPersisted = typeof message.id === 'string' && !message.id.startsWith('tmp-')
+  const showFeedback = !isUser && !streaming && !isEmpty && isPersisted
+
+  return (
+    <div className={cn('flex gap-3 animate-msg-in', isUser ? 'justify-end' : 'justify-start')}>
+      {!isUser && <AssistantAvatar />}
+      <div className={cn('min-w-0 max-w-[min(80ch,calc(100%-3rem))]', isUser && 'flex flex-col items-end')}>
+        <div className="text-[11px] uppercase tracking-wider text-zinc-500 mb-1">
+          {isUser ? 'You' : 'Assistant'}
+        </div>
+        {isUser ? (
+          <div className="rounded-2xl rounded-tr-md bg-brand-500/15 ring-1 ring-brand-400/20 px-4 py-2.5 text-[15px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
+            {message.content}
+          </div>
+        ) : isEmpty && streaming ? (
+          <div className="py-1">
+            <ThinkingDots />
+          </div>
+        ) : (
+          <div className="text-[15px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
+            {message.content}
+          </div>
+        )}
+        {showFeedback && (
+          <FeedbackPanel
+            messageId={message.id}
+            existing={feedback}
+            onSaved={onFeedbackSaved}
+          />
+        )}
+      </div>
+      {isUser && <UserAvatar user={user} />}
+    </div>
+  )
+}
