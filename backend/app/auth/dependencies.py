@@ -17,6 +17,7 @@ def user_doc_to_public(doc: dict) -> UserPublic:
         email=doc["email"],
         name=doc["name"],
         auth_provider=doc.get("auth_provider", "google"),
+        profile_picture=doc.get("profile_picture"),
     )
 
 

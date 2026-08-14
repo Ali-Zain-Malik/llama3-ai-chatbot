@@ -17,7 +17,7 @@ function groupByDate(sessions) {
   const sevenDaysAgo = startOfToday - 7 * 24 * 60 * 60 * 1000
 
   for (const s of sessions) {
-    const t = new Date(s.updatedAt).getTime()
+    const t = new Date(s.updated_at).getTime()
     if (t >= startOfToday) groups['Today'].push(s)
     else if (t >= startOfYesterday) groups['Yesterday'].push(s)
     else if (t >= sevenDaysAgo) groups['Last 7 days'].push(s)

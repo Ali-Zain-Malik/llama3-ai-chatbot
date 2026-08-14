@@ -78,7 +78,7 @@ async def feedback_distribution(user: UserPublic = Depends(get_current_user)) ->
     rating_counts = df["rating"].value_counts().reindex([1, 2, 3, 4, 5], fill_value=0)
     corr_order = ["correct", "partially", "incorrect"]
     corr_counts = df["correctness"].value_counts().reindex(corr_order, fill_value=0)
-    len_order = ["too_short", "just_right", "too_long"]
+    len_order = ["short", "to_the_point", "lengthy"]
     len_counts = df["length_type"].value_counts().reindex(len_order, fill_value=0)
 
     fig = make_subplots(
@@ -109,7 +109,7 @@ async def feedback_distribution(user: UserPublic = Depends(get_current_user)) ->
     )
     fig.add_trace(
         go.Bar(
-            x=[label.replace("_", " ") for label in len_counts.index],
+            x=[{"short": "Short", "to_the_point": "To the Point", "lengthy": "Lengthy"}.get(label, label) for label in len_counts.index],
             y=len_counts.values.tolist(),
             marker_color=BRAND_TERTIARY,
             showlegend=False,

@@ -3,9 +3,10 @@ import { PaperAirplaneIcon } from '@heroicons/react/24/solid'
 import { PaperClipIcon, MicrophoneIcon } from '@heroicons/react/24/outline'
 import { cn } from '../../lib/cn'
 
-export default function PromptInput({ onSend, disabled, isStreaming }) {
+export default function PromptInput({ onSend, disabled, isStreaming, awaitingFeedback }) {
   const [value, setValue] = useState('')
   const ref = useRef(null)
+  const isLocked = isStreaming || awaitingFeedback || disabled
 
   useEffect(() => {
     const el = ref.current
@@ -15,7 +16,7 @@ export default function PromptInput({ onSend, disabled, isStreaming }) {
   }, [value])
 
   const submit = () => {
-    if (!value.trim() || disabled) return
+    if (!value.trim() || isLocked) return
     onSend(value)
     setValue('')
   }
@@ -27,16 +28,23 @@ export default function PromptInput({ onSend, disabled, isStreaming }) {
     }
   }
 
-  const canSend = value.trim().length > 0 && !disabled && !isStreaming
+  const canSend = value.trim().length > 0 && !isLocked
 
   return (
     <div className="px-4 sm:px-6 pb-4 pt-2 bg-gradient-to-t from-zinc-950 via-zinc-950 to-transparent">
+      {awaitingFeedback && (
+        <div className="max-w-3xl mx-auto mb-2 text-center text-xs text-amber-400/80 bg-amber-400/5 ring-1 ring-amber-400/15 rounded-xl py-1.5 px-3">
+          Rate the response above before sending your next message
+        </div>
+      )}
       <div className="max-w-3xl mx-auto">
         <div
           className={cn(
             'group flex items-end gap-2 rounded-2xl bg-zinc-900/80 backdrop-blur ring-1 ring-white/10',
             'shadow-2xl shadow-black/40 transition-all',
-            'focus-within:ring-brand-500/50 focus-within:bg-zinc-900',
+            awaitingFeedback
+              ? 'opacity-50 cursor-not-allowed'
+              : 'focus-within:ring-brand-500/50 focus-within:bg-zinc-900',
           )}
         >
           <button
@@ -50,10 +58,11 @@ export default function PromptInput({ onSend, disabled, isStreaming }) {
           <textarea
             ref={ref}
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => !isLocked && setValue(e.target.value)}
             onKeyDown={onKeyDown}
             rows={1}
-            placeholder="Ask chatbot…"
+            readOnly={isLocked}
+            placeholder={awaitingFeedback ? 'Submit feedback to continue…' : 'Ask chatbot…'}
             className="flex-1 min-h-[24px] max-h-[220px] resize-none bg-transparent text-zinc-100 placeholder:text-zinc-500 py-3 px-1 focus:outline-none text-[15px] leading-6"
           />
           <button

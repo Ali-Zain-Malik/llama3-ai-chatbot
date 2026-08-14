@@ -5,7 +5,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import { api } from '../api/client'
+import { store } from '../redux/store'
 import { selectIsAuthenticated } from '../redux/authSlice'
+
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -19,6 +22,14 @@ export function useChat() {
 
   const messages = selectedId ? messagesBySession[selectedId] ?? [] : []
   const feedback = selectedId ? feedbackBySession[selectedId] ?? {} : {}
+
+  const lastMsg = messages[messages.length - 1]
+  const awaitingFeedback =
+    !isStreaming &&
+    lastMsg?.role === 'assistant' &&
+    typeof lastMsg.id === 'string' &&
+    !lastMsg.id.startsWith('tmp-') &&
+    !feedback[lastMsg.id]
 
   useEffect(() => {
     if (!isAuth) return
@@ -77,7 +88,7 @@ export function useChat() {
   const sendMessage = useCallback(
     async (text) => {
       const trimmed = (text || '').trim()
-      if (!trimmed || isStreaming) return
+      if (!trimmed || isStreaming || awaitingFeedback) return
 
       let sid = selectedId
       if (!sid) {
@@ -107,22 +118,68 @@ export function useChat() {
       setIsStreaming(true)
 
       try {
-        const { data } = await api.post(`/chat/sessions/${sid}/messages`, { content: trimmed })
-        setMessagesBySession((m) => ({
-          ...m,
-          [sid]: (m[sid] ?? []).map((msg) => {
-            if (msg.id === tempUserId) return data.user_message
-            if (msg.id === tempAssistantId) return data.assistant_message
-            return msg
-          }),
-        }))
-        setSessions((s) => {
-          const idx = s.findIndex((x) => x.id === sid)
-          if (idx < 0) return s
-          return [data.session, ...s.slice(0, idx), ...s.slice(idx + 1)]
+        const token = store.getState().auth.token
+        const response = await fetch(`${BASE_URL}/chat/sessions/${sid}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ content: trimmed }),
         })
+
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}))
+          throw new Error(err.detail || 'Send failed')
+        }
+
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue
+            let event
+            try { event = JSON.parse(line.slice(6)) } catch { continue }
+
+            if (event.t !== undefined) {
+              setMessagesBySession((m) => ({
+                ...m,
+                [sid]: (m[sid] ?? []).map((msg) =>
+                  msg.id === tempAssistantId
+                    ? { ...msg, content: msg.content + event.t }
+                    : msg,
+                ),
+              }))
+            } else if (event.done) {
+              setMessagesBySession((m) => ({
+                ...m,
+                [sid]: (m[sid] ?? []).map((msg) => {
+                  if (msg.id === tempUserId) return event.user_message
+                  if (msg.id === tempAssistantId) return event.assistant_message
+                  return msg
+                }),
+              }))
+              setSessions((s) => {
+                const idx = s.findIndex((x) => x.id === sid)
+                if (idx < 0) return s
+                return [event.session, ...s.slice(0, idx), ...s.slice(idx + 1)]
+              })
+            } else if (event.error) {
+              throw new Error(event.error)
+            }
+          }
+        }
       } catch (e) {
-        toast.error(e.response?.data?.detail || 'Send failed')
+        toast.error(e.message || 'Send failed')
         setMessagesBySession((m) => ({
           ...m,
           [sid]: (m[sid] ?? []).filter(
@@ -133,7 +190,7 @@ export function useChat() {
         setIsStreaming(false)
       }
     },
-    [selectedId, isStreaming],
+    [selectedId, isStreaming, awaitingFeedback],
   )
 
   return {
@@ -142,6 +199,7 @@ export function useChat() {
     messages,
     feedback,
     isStreaming,
+    awaitingFeedback,
     selectSession,
     newSession,
     sendMessage,

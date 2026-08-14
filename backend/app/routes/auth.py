@@ -33,6 +33,8 @@ async def google_login(payload: GoogleLoginRequest) -> TokenResponse:
     db = get_db()
     now = datetime.now(timezone.utc)
 
+    picture = claims.get("picture") or None
+
     doc = await db[USERS_COLLECTION].find_one({"google_id": google_id})
     if doc is None:
         doc = {
@@ -40,14 +42,18 @@ async def google_login(payload: GoogleLoginRequest) -> TokenResponse:
             "name": claims.get("name") or email.split("@")[0],
             "google_id": google_id,
             "auth_provider": "google",
+            "profile_picture": picture,
             "created_at": now,
             "updated_at": now,
         }
         result = await db[USERS_COLLECTION].insert_one(doc)
         doc["_id"] = result.inserted_id
     else:
-        await db[USERS_COLLECTION].update_one({"_id": doc["_id"]}, {"$set": {"updated_at": now}})
-        doc["updated_at"] = now
+        updates: dict = {"updated_at": now}
+        if picture:
+            updates["profile_picture"] = picture
+        await db[USERS_COLLECTION].update_one({"_id": doc["_id"]}, {"$set": updates})
+        doc.update(updates)
 
     return _issue_token_for(doc)
 

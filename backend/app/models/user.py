@@ -9,6 +9,7 @@ documents the expected keys.
   "name":            str,
   "google_id":       str,                # Google subject identifier
   "auth_provider":   "google",
+  "profile_picture": str | None,         # Google profile image URL
   "created_at":      datetime,
   "updated_at":      datetime,
 }

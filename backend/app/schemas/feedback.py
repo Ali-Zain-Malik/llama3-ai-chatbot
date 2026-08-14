@@ -11,14 +11,14 @@ class Correctness(str, Enum):
 
 
 class LengthType(str, Enum):
-    too_short = "too_short"
-    just_right = "just_right"
-    too_long = "too_long"
+    short = "short"
+    to_the_point = "to_the_point"
+    lengthy = "lengthy"
 
 
 class FeedbackRequest(BaseModel):
     message_id: str
-    rating: int = Field(ge=1, le=5)
+    rating: int = Field(ge=1, le=4)
     correctness: Correctness
     length_type: LengthType
 

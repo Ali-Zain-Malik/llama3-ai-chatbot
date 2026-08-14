@@ -29,6 +29,7 @@ async def connect_to_mongo() -> None:
 
 async def _ensure_indexes(db: AsyncIOMotorDatabase) -> None:
     await db["users"].create_index("email", unique=True)
+    await db["users"].create_index("google_id", unique=True, sparse=True)
     await db["chat_sessions"].create_index([("user_id", 1), ("updated_at", -1)])
     await db["messages"].create_index([("session_id", 1), ("ts", 1)])
     logger.info("MongoDB indexes ensured")

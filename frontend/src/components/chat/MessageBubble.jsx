@@ -49,9 +49,16 @@ export default function MessageBubble({ message, streaming, feedback, onFeedback
             <ThinkingDots />
           </div>
         ) : (
-          <div className="text-[15px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
-            {message.content}
-          </div>
+          <>
+            <div className="text-[15px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
+              {message.content}
+            </div>
+            {message.response_time_ms != null && (
+              <div className="mt-1 text-[11px] text-zinc-600">
+                {(message.response_time_ms / 1000).toFixed(1)}s response time
+              </div>
+            )}
+          </>
         )}
         {showFeedback && (
           <FeedbackPanel

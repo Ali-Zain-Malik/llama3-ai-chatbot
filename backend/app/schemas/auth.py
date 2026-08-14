@@ -16,6 +16,7 @@ class UserPublic(BaseModel):
     email: EmailStr
     name: str
     auth_provider: str
+    profile_picture: str | None = None
 
 
 TokenResponse.model_rebuild()

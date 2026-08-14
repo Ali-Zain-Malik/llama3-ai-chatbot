@@ -16,6 +16,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     ts: datetime
+    response_time_ms: int | None = None
 
 
 class SendMessageRequest(BaseModel):

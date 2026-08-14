@@ -13,6 +13,7 @@ export default function Chat() {
     messages,
     feedback,
     isStreaming,
+    awaitingFeedback,
     selectSession,
     newSession,
     sendMessage,
@@ -57,6 +58,7 @@ export default function Chat() {
         <PromptInput
           onSend={sendMessage}
           isStreaming={isStreaming}
+          awaitingFeedback={awaitingFeedback}
         />
       </main>
     </div>

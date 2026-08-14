@@ -12,9 +12,9 @@ const CORRECTNESS_OPTIONS = [
 ]
 
 const LENGTH_OPTIONS = [
-  { value: 'too_short', label: 'Too short' },
-  { value: 'just_right', label: 'Just right' },
-  { value: 'too_long', label: 'Too long' },
+  { value: 'short', label: 'Short' },
+  { value: 'to_the_point', label: 'To the Point' },
+  { value: 'lengthy', label: 'Lengthy' },
 ]
 
 export default function FeedbackPanel({ messageId, existing, onSaved }) {
@@ -55,7 +55,7 @@ export default function FeedbackPanel({ messageId, existing, onSaved }) {
       </div>
 
       <div className="flex items-center gap-1 mb-2" onMouseLeave={() => setHovered(0)}>
-        {[1, 2, 3, 4, 5].map((n) => {
+        {[1, 2, 3, 4].map((n) => {
           const active = (hovered || rating) >= n
           const Icon = active ? StarFilled : StarOutline
           return (
