@@ -10,7 +10,11 @@ export default function Chat() {
   const {
     sessions,
     selectedId,
+    selectedTopic,
+    setSelectedTopic,
     messages,
+    allMessagesCount,
+    topicCounts,
     feedback,
     isStreaming,
     awaitingFeedback,
@@ -22,7 +26,7 @@ export default function Chat() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const currentSession = sessions.find((s) => s.id === selectedId)
-  const isEmpty = !selectedId || messages.length === 0
+  const isEmpty = !selectedId || allMessagesCount === 0
 
   return (
     <div className="flex h-full">
@@ -41,6 +45,12 @@ export default function Chat() {
       <main className="flex-1 min-w-0 flex flex-col">
         <TopBar
           title={currentSession?.title}
+          topic={currentSession?.topic_label}
+          topics={currentSession?.topics || []}
+          topicCounts={topicCounts}
+          allMessagesCount={allMessagesCount}
+          selectedTopic={selectedTopic}
+          onSelectTopic={setSelectedTopic}
           onOpenSidebar={() => setSidebarOpen(true)}
         />
 
@@ -52,6 +62,8 @@ export default function Chat() {
             isStreaming={isStreaming}
             feedback={feedback}
             onFeedbackSaved={recordFeedback}
+            selectedTopic={selectedTopic}
+            onSelectTopic={setSelectedTopic}
           />
         )}
 
@@ -59,6 +71,8 @@ export default function Chat() {
           onSend={sendMessage}
           isStreaming={isStreaming}
           awaitingFeedback={awaitingFeedback}
+          selectedTopic={selectedTopic}
+          onClearTopic={() => setSelectedTopic(null)}
         />
       </main>
     </div>

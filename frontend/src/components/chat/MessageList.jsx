@@ -1,7 +1,14 @@
 import { useEffect, useRef } from 'react'
 import MessageBubble from './MessageBubble'
 
-export default function MessageList({ messages, isStreaming, feedback, onFeedbackSaved }) {
+export default function MessageList({
+  messages,
+  isStreaming,
+  feedback,
+  onFeedbackSaved,
+  selectedTopic,
+  onSelectTopic,
+}) {
   const bottomRef = useRef(null)
   const containerRef = useRef(null)
   const lastLen = useRef(0)
@@ -30,6 +37,8 @@ export default function MessageList({ messages, isStreaming, feedback, onFeedbac
             streaming={isStreaming && i === messages.length - 1 && m.role === 'assistant'}
             feedback={feedback?.[m.id]}
             onFeedbackSaved={onFeedbackSaved}
+            selectedTopic={selectedTopic}
+            onSelectTopic={onSelectTopic}
           />
         ))}
         <div ref={bottomRef} />

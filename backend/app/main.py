@@ -13,6 +13,7 @@ from app.routes.chat import router as chat_router
 from app.routes.feedback import router as feedback_router
 from app.routes.health import router as health_router
 from app.services.llama_service import check_ollama_ready
+from app.services.vector_service import init_vector_db
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting %s (env=%s)", settings.app_name, settings.app_env)
     await connect_to_mongo()
     await check_ollama_ready()
+    await init_vector_db()
     await init_analytics()
     yield
     await close_mongo()

@@ -39,14 +39,18 @@ export default function Sidebar({
   const filtered = useMemo(() => {
     if (!query.trim()) return sessions
     const q = query.toLowerCase()
-    return sessions.filter((s) => s.title.toLowerCase().includes(q))
+    return sessions.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        (s.topic_label && s.topic_label.toLowerCase().includes(q)) ||
+        (s.topics && s.topics.some((t) => t.toLowerCase().includes(q))),
+    )
   }, [sessions, query])
 
   const grouped = useMemo(() => groupByDate(filtered), [filtered])
 
   return (
     <>
-      {/* Mobile backdrop */}
       <div
         className={cn(
           'lg:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-30 transition-opacity',
@@ -127,6 +131,15 @@ export default function Sidebar({
                         >
                           <ChatBubbleLeftRightIcon className="w-4 h-4 text-zinc-500 shrink-0" />
                           <span className="flex-1 text-sm truncate">{s.title}</span>
+                          {s.topic_label && (
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 group-hover:text-zinc-300 shrink-0 max-w-[125px] truncate"
+                              title={(s.topics && s.topics.length > 0 ? s.topics : [s.topic_label]).join(', ')}
+                            >
+                              {s.topic_label.replace(/\s*>\s*/g, ' › ')}
+                              {s.topics && s.topics.length > 1 ? ` +${s.topics.length - 1}` : ''}
+                            </span>
+                          )}
                         </div>
                       </li>
                     )

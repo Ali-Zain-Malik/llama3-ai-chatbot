@@ -33,6 +33,11 @@ class Settings(BaseSettings):
 
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3"
+    ollama_embed_model: str = "nomic-embed-text"
+
+    chroma_persist_dir: str = "data/vector_db"
+    rag_top_k: int = 3
+    rag_similarity_threshold: float = 0.55
 
     cors_origins: str = "http://localhost:5173"
 

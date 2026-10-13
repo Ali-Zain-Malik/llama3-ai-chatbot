@@ -1,14 +1,18 @@
-"""Topic classification over chat sessions using TF-IDF + KMeans.
+"""Topic classification over chat sessions using dense vector embeddings + KMeans.
 
-Treats each session as one document (concatenated user messages), clusters
-those documents, and labels each cluster by its top centroid terms.
+Treats each session as one document (concatenated user messages), embeds
+those documents with Ollama nomic-embed-text, clusters those vectors,
+and labels each cluster by its semantic topic.
 """
 import logging
 from typing import Any
 
+import numpy as np
 from bson import ObjectId
 
 from app.models.chat import MESSAGES_COLLECTION
+from app.services.embedding_service import get_embedding
+from app.services.vector_service import classify_topic
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +35,7 @@ async def classify_topics(
     n_clusters: int = 5,
     top_terms: int = 3,
 ) -> dict[str, Any]:
-    """Cluster sessions by user-message content.
+    """Cluster sessions by user-message content using dense vector embeddings or TF-IDF.
 
     Args:
         db: Motor database handle.
@@ -70,8 +74,48 @@ async def classify_topics(
 
     actual_k = max(1, min(n_clusters, len(sessions)))
 
-    # Imported lazily so a missing analytics dep doesn't break unrelated routes.
     from sklearn.cluster import KMeans
+
+    # Attempt clustering using dense nomic-embed-text vectors
+    dense_embeddings: list[list[float]] = []
+    try:
+        for s in sessions:
+            emb = await get_embedding(s["text"][:2000])
+            dense_embeddings.append(emb)
+        matrix = np.array(dense_embeddings, dtype=np.float32)
+    except Exception as exc:
+        logger.warning("Dense embedding failed in analytics (%s), falling back to TF-IDF", exc)
+        matrix = None
+
+    if matrix is not None:
+        km = KMeans(n_clusters=actual_k, random_state=42, n_init=10)
+        labels = km.fit_predict(matrix).tolist()
+        centers = km.cluster_centers_
+
+        clusters: list[dict[str, Any]] = []
+        for cid in range(actual_k):
+            center_vec = centers[cid].tolist()
+            # Classify cluster center using vector topic anchor similarity
+            label = await classify_topic("", embedding=center_vec)
+            member_sids = [s["session_id"] for s, l in zip(sessions, labels) if l == cid]
+            clusters.append(
+                {
+                    "id": cid,
+                    "label": f"{label} (Group {cid + 1})" if actual_k > 1 else label,
+                    "size": len(member_sids),
+                    "session_ids": member_sids,
+                }
+            )
+
+        session_topic = {s["session_id"]: labels[i] for i, s in enumerate(sessions)}
+        return {
+            "n_sessions": len(sessions),
+            "n_clusters": actual_k,
+            "clusters": clusters,
+            "session_topic": session_topic,
+        }
+
+    # Fallback to TF-IDF if Ollama embeddings are unavailable
     from sklearn.feature_extraction.text import TfidfVectorizer
 
     corpus = [s["text"] for s in sessions]
@@ -82,17 +126,17 @@ async def classify_topics(
             min_df=1,
             ngram_range=(1, 2),
         )
-        matrix = vectorizer.fit_transform(corpus)
+        tfidf_matrix = vectorizer.fit_transform(corpus)
     except ValueError as exc:
         logger.warning("TF-IDF vocabulary empty: %s", exc)
         return _empty_result(len(sessions))
 
     km = KMeans(n_clusters=actual_k, random_state=42, n_init=10)
-    labels = km.fit_predict(matrix).tolist()
+    labels = km.fit_predict(tfidf_matrix).tolist()
     centers = km.cluster_centers_
     feature_names = vectorizer.get_feature_names_out()
 
-    clusters: list[dict[str, Any]] = []
+    clusters = []
     for cid in range(actual_k):
         center = centers[cid]
         top_idx = center.argsort()[::-1][:top_terms]
@@ -109,7 +153,6 @@ async def classify_topics(
         )
 
     session_topic = {s["session_id"]: labels[i] for i, s in enumerate(sessions)}
-
     return {
         "n_sessions": len(sessions),
         "n_clusters": actual_k,

@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { PaperAirplaneIcon } from '@heroicons/react/24/solid'
-import { PaperClipIcon, MicrophoneIcon } from '@heroicons/react/24/outline'
+import { PaperClipIcon, MicrophoneIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { cn } from '../../lib/cn'
 
-export default function PromptInput({ onSend, disabled, isStreaming, awaitingFeedback }) {
+export default function PromptInput({
+  onSend,
+  disabled,
+  isStreaming,
+  awaitingFeedback,
+  selectedTopic,
+  onClearTopic,
+}) {
   const [value, setValue] = useState('')
   const ref = useRef(null)
   const isLocked = isStreaming || awaitingFeedback || disabled
+  const formattedTopic = selectedTopic ? selectedTopic.replace(/\s*>\s*/g, ' › ') : null
 
   useEffect(() => {
     const el = ref.current
@@ -37,6 +45,22 @@ export default function PromptInput({ onSend, disabled, isStreaming, awaitingFee
           Rate the response above before sending your next message
         </div>
       )}
+      {formattedTopic && (
+        <div className="max-w-3xl mx-auto mb-2 flex items-center justify-between gap-2 text-xs text-brand-300 bg-brand-500/10 ring-1 ring-brand-400/25 rounded-xl py-1.5 px-3">
+          <span>
+            Topic context active: <strong className="font-medium text-brand-200">{formattedTopic}</strong> — next message will use this topic&apos;s conversation history
+          </span>
+          <button
+            type="button"
+            onClick={onClearTopic}
+            className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            title="Switch back to All Topics"
+          >
+            <span>Show all</span>
+            <XMarkIcon className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="max-w-3xl mx-auto">
         <div
           className={cn(
@@ -62,7 +86,13 @@ export default function PromptInput({ onSend, disabled, isStreaming, awaitingFee
             onKeyDown={onKeyDown}
             rows={1}
             readOnly={isLocked}
-            placeholder={awaitingFeedback ? 'Submit feedback to continue…' : 'Ask chatbot…'}
+            placeholder={
+              awaitingFeedback
+                ? 'Submit feedback to continue…'
+                : formattedTopic
+                  ? `Ask within ${formattedTopic} context…`
+                  : 'Ask chatbot…'
+            }
             className="flex-1 min-h-[24px] max-h-[220px] resize-none bg-transparent text-zinc-100 placeholder:text-zinc-500 py-3 px-1 focus:outline-none text-[15px] leading-6"
           />
           <button
