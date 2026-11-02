@@ -7,10 +7,12 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
+from app.analytics.engine import compute_metrics_from_db
 from app.auth.dependencies import get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models.chat import MESSAGES_COLLECTION, SESSIONS_COLLECTION
+from app.models.feedback import FEEDBACK_COLLECTION
 from app.schemas.auth import UserPublic
 from app.schemas.chat import (
     MessageOut,
@@ -49,6 +51,7 @@ def _session_out(doc: dict) -> SessionOut:
     return SessionOut(
         id=str(doc["_id"]),
         title=doc["title"],
+        status=doc.get("status", "active"),
         topic_label=doc.get("topic_label"),
         topics=doc.get("topics", []),
         topic_groups=[
@@ -60,6 +63,7 @@ def _session_out(doc: dict) -> SessionOut:
             }
             for g in doc.get("topic_groups", [])
         ],
+        analytics_summary=doc.get("analytics_summary"),
         created_at=doc["created_at"],
         updated_at=doc["updated_at"],
     )
@@ -97,6 +101,7 @@ async def create_session(user: UserPublic = Depends(get_current_user)) -> Sessio
     doc = {
         "user_id": _oid(user.id),
         "title": "New chat",
+        "status": "active",
         "topic_label": None,
         "topics": [],
         "topic_groups": [],
@@ -167,6 +172,46 @@ async def get_session_topic_groups(
     }
 
 
+@router.post("/sessions/{session_id}/terminate", response_model=SessionOut)
+async def terminate_session(
+    session_id: str,
+    user: UserPublic = Depends(get_current_user),
+) -> SessionOut:
+    """Terminate the chat session and permanently store its analytics summary (FR22)."""
+    session = await _get_session_for_user(session_id, user.id)
+    db = get_db()
+    s_oid = _oid(session_id)
+    u_oid = _oid(user.id)
+
+    # Gather messages and feedback for this session
+    messages = [doc async for doc in db[MESSAGES_COLLECTION].find({"session_id": s_oid, "user_id": u_oid})]
+    feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find({"session_id": s_oid, "user_id": u_oid})]
+
+    # Compute metrics using the analytics engine
+    metrics = compute_metrics_from_db([session], messages, feedbacks)
+
+    analytics_summary = {
+        "terminated_at": datetime.now(timezone.utc).isoformat(),
+        "total_turns": metrics["kpis"]["total_turns"],
+        "overall_correctness_pct": metrics["kpis"]["overall_correctness_pct"],
+        "avg_response_time_ms": metrics["kpis"]["avg_response_time_ms"],
+        "avg_rating": metrics["kpis"]["avg_rating"],
+        "topic_breakdown": {t: d["count"] for t, d in metrics["topics"].items() if d["count"] > 0},
+        "phase_accuracies": {p: d["accuracy_pct"] for p, d in metrics["phases"].items()},
+    }
+
+    now = datetime.now(timezone.utc)
+    update_doc = {
+        "status": "terminated",
+        "analytics_summary": analytics_summary,
+        "updated_at": now,
+    }
+
+    await db[SESSIONS_COLLECTION].update_one({"_id": s_oid}, {"$set": update_doc})
+    session.update(update_doc)
+    return _session_out(session)
+
+
 @router.post("/sessions/{session_id}/messages")
 async def send_message(
     session_id: str,
@@ -174,6 +219,11 @@ async def send_message(
     user: UserPublic = Depends(get_current_user),
 ) -> StreamingResponse:
     session = await _get_session_for_user(session_id, user.id)
+    if session.get("status") == "terminated":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This chat session has been terminated and cannot receive new messages.",
+        )
     db = get_db()
     now = datetime.now(timezone.utc)
 

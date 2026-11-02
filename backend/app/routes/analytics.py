@@ -8,10 +8,17 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends
 from plotly.subplots import make_subplots
 
+from app.analytics.engine import (
+    compute_metrics_from_db,
+    generate_analytical_tables,
+    generate_plotly_graphs,
+    get_baseline_benchmark_data,
+)
 from app.analytics.topics import classify_topics
 from app.auth.dependencies import get_current_user
 from app.database import get_db
 from app.models.chat import MESSAGES_COLLECTION
+from app.models.chat import MESSAGES_COLLECTION, SESSIONS_COLLECTION
 from app.models.feedback import FEEDBACK_COLLECTION
 from app.schemas.auth import UserPublic
 
@@ -55,6 +62,83 @@ def _empty_fig(title: str) -> dict:
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
     return _fig_to_dict(fig)
+
+
+@router.get("/dashboard-summary")
+async def dashboard_summary(
+    session_id: str | None = None,
+    user: UserPublic = Depends(get_current_user),
+) -> dict:
+    """Retrieve high-level KPIs, 4 analytical tables, and session metadata (FR14, FR17, FR18, FR19)."""
+    db = get_db()
+    u_oid = ObjectId(user.id)
+
+    # Fetch all user sessions for the filter dropdown
+    sessions_cursor = db[SESSIONS_COLLECTION].find({"user_id": u_oid}).sort("updated_at", -1)
+    all_sessions = [
+        {
+            "id": str(s["_id"]),
+            "title": s.get("title", "New chat"),
+            "status": s.get("status", "active"),
+            "topic_label": s.get("topic_label"),
+            "created_at": s.get("created_at"),
+        }
+        async for s in sessions_cursor
+    ]
+
+    msg_query: dict = {"user_id": u_oid}
+    fb_query: dict = {"user_id": u_oid}
+    if session_id:
+        s_oid = ObjectId(session_id)
+        msg_query["session_id"] = s_oid
+        fb_query["session_id"] = s_oid
+
+    messages = [doc async for doc in db[MESSAGES_COLLECTION].find(msg_query)]
+    feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find(fb_query)]
+
+    # Compute comprehensive metrics
+    target_sessions = [s for s in all_sessions if s["id"] == session_id] if session_id else all_sessions
+    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks)
+    tables = generate_analytical_tables(metrics)
+
+    return {
+        "kpis": metrics["kpis"],
+        "tables": tables,
+        "is_baseline": metrics["is_baseline"],
+        "available_sessions": all_sessions,
+        "selected_session_id": session_id,
+    }
+
+
+@router.get("/graphs")
+async def get_analytics_graphs(
+    session_id: str | None = None,
+    user: UserPublic = Depends(get_current_user),
+) -> dict:
+    """Retrieve all 7 visual Plotly figures prescribed in FR20."""
+    db = get_db()
+    u_oid = ObjectId(user.id)
+
+    msg_query: dict = {"user_id": u_oid}
+    fb_query: dict = {"user_id": u_oid}
+    if session_id:
+        s_oid = ObjectId(session_id)
+        msg_query["session_id"] = s_oid
+        fb_query["session_id"] = s_oid
+
+    sessions = [doc async for doc in db[SESSIONS_COLLECTION].find({"user_id": u_oid})]
+    messages = [doc async for doc in db[MESSAGES_COLLECTION].find(msg_query)]
+    feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find(fb_query)]
+
+    target_sessions = [s for s in sessions if str(s["_id"]) == session_id] if session_id else sessions
+    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks)
+    graphs = generate_plotly_graphs(metrics)
+
+    return {
+        "graphs": graphs,
+        "is_baseline": metrics["is_baseline"],
+        "selected_session_id": session_id,
+    }
 
 
 @router.get("/feedback-distribution")

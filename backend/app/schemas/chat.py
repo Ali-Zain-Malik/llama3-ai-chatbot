@@ -6,9 +6,11 @@ from pydantic import BaseModel, Field
 class SessionOut(BaseModel):
     id: str
     title: str
+    status: str = "active"
     topic_label: str | None = None
     topics: list[str] = []
     topic_groups: list[dict] = []
+    analytics_summary: dict | None = None
     created_at: datetime
     updated_at: datetime
 

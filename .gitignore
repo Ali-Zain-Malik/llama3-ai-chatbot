@@ -29,3 +29,11 @@ build/
 # Logs
 *.log
 logs/
+
+# Local Vector Store & Data
+backend/data/
+backend/scratch/
+
+*.md
+*.bin
+*.sqlite
