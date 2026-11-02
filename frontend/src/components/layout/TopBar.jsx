@@ -1,5 +1,11 @@
 import { Link } from 'react-router-dom'
-import { Bars3Icon, ChartBarIcon, TagIcon } from '@heroicons/react/24/outline'
+import {
+  Bars3Icon,
+  ChartBarIcon,
+  CheckBadgeIcon,
+  StopCircleIcon,
+  TagIcon,
+} from '@heroicons/react/24/outline'
 import { cn } from '../../lib/cn'
 
 function formatTopicLabel(topic) {
@@ -14,8 +20,10 @@ export default function TopBar({
   topicCounts = {},
   allMessagesCount = 0,
   selectedTopic = null,
+  sessionStatus = 'active',
   onSelectTopic,
   onOpenSidebar,
+  onTerminateSession,
 }) {
   const availableTopics = Array.from(
     new Set([...(topics || []), ...Object.keys(topicCounts || {})].filter(Boolean)),
@@ -42,15 +50,36 @@ export default function TopBar({
             </span>
           )}
         </div>
-        <Link
-          to="/analytics"
-          className="p-2 -mr-2 rounded-lg text-zinc-300 hover:bg-white/5 inline-flex items-center gap-1.5"
-          aria-label="Analytics"
-          title="Analytics"
-        >
-          <ChartBarIcon className="w-5 h-5" />
-          <span className="hidden sm:inline text-sm">Analytics</span>
-        </Link>
+        <div className="flex items-center gap-2">
+          {sessionStatus === 'terminated' ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-300 ring-1 ring-amber-400/30">
+              <CheckBadgeIcon className="w-3.5 h-3.5" />
+              <span>Terminated</span>
+            </span>
+          ) : (
+            allMessagesCount > 0 &&
+            onTerminateSession && (
+              <button
+                type="button"
+                onClick={onTerminateSession}
+                className="px-2.5 py-1 text-xs rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 ring-1 ring-red-500/30 transition-colors inline-flex items-center gap-1 font-medium cursor-pointer"
+                title="End this conversation and archive analytics summary (FR22)"
+              >
+                <StopCircleIcon className="w-4 h-4" />
+                <span className="hidden sm:inline">End Session</span>
+              </button>
+            )
+          )}
+          <Link
+            to="/analytics"
+            className="p-2 -mr-2 rounded-lg text-zinc-300 hover:bg-white/5 inline-flex items-center gap-1.5"
+            aria-label="Analytics"
+            title="Analytics"
+          >
+            <ChartBarIcon className="w-5 h-5" />
+            <span className="hidden sm:inline text-sm">Analytics</span>
+          </Link>
+        </div>
       </div>
 
       {availableTopics.length > 0 && (

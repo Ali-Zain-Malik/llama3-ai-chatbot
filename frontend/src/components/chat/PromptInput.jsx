@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { PaperAirplaneIcon } from '@heroicons/react/24/solid'
-import { PaperClipIcon, MicrophoneIcon, XMarkIcon } from '@heroicons/react/24/outline'
+import {
+  CheckCircleIcon,
+  MicrophoneIcon,
+  PaperClipIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline'
 import { cn } from '../../lib/cn'
 
 export default function PromptInput({
@@ -8,12 +14,13 @@ export default function PromptInput({
   disabled,
   isStreaming,
   awaitingFeedback,
+  isTerminated,
   selectedTopic,
   onClearTopic,
 }) {
   const [value, setValue] = useState('')
   const ref = useRef(null)
-  const isLocked = isStreaming || awaitingFeedback || disabled
+  const isLocked = isStreaming || awaitingFeedback || disabled || isTerminated
   const formattedTopic = selectedTopic ? selectedTopic.replace(/\s*>\s*/g, ' › ') : null
 
   useEffect(() => {
@@ -40,7 +47,21 @@ export default function PromptInput({
 
   return (
     <div className="px-4 sm:px-6 pb-4 pt-2 bg-gradient-to-t from-zinc-950 via-zinc-950 to-transparent">
-      {awaitingFeedback && (
+      {isTerminated && (
+        <div className="max-w-3xl mx-auto mb-2 flex items-center justify-between gap-3 text-xs bg-zinc-900/90 ring-1 ring-amber-500/30 text-zinc-300 rounded-xl py-2 px-3 shadow-lg">
+          <div className="flex items-center gap-2">
+            <CheckCircleIcon className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>This session has been terminated and saved permanently to MongoDB.</span>
+          </div>
+          <Link
+            to="/analytics"
+            className="shrink-0 text-brand-300 hover:text-brand-200 underline font-medium transition-colors"
+          >
+            View Analytics Dashboard →
+          </Link>
+        </div>
+      )}
+      {!isTerminated && awaitingFeedback && (
         <div className="max-w-3xl mx-auto mb-2 text-center text-xs text-amber-400/80 bg-amber-400/5 ring-1 ring-amber-400/15 rounded-xl py-1.5 px-3">
           Rate the response above before sending your next message
         </div>
@@ -66,7 +87,7 @@ export default function PromptInput({
           className={cn(
             'group flex items-end gap-2 rounded-2xl bg-zinc-900/80 backdrop-blur ring-1 ring-white/10',
             'shadow-2xl shadow-black/40 transition-all',
-            awaitingFeedback
+            awaitingFeedback || isTerminated
               ? 'opacity-50 cursor-not-allowed'
               : 'focus-within:ring-brand-500/50 focus-within:bg-zinc-900',
           )}
@@ -87,11 +108,13 @@ export default function PromptInput({
             rows={1}
             readOnly={isLocked}
             placeholder={
-              awaitingFeedback
-                ? 'Submit feedback to continue…'
-                : formattedTopic
-                  ? `Ask within ${formattedTopic} context…`
-                  : 'Ask chatbot…'
+              isTerminated
+                ? 'Session terminated (read-only)'
+                : awaitingFeedback
+                  ? 'Submit feedback to continue…'
+                  : formattedTopic
+                    ? `Ask within ${formattedTopic} context…`
+                    : 'Ask chatbot…'
             }
             className="flex-1 min-h-[24px] max-h-[220px] resize-none bg-transparent text-zinc-100 placeholder:text-zinc-500 py-3 px-1 focus:outline-none text-[15px] leading-6"
           />

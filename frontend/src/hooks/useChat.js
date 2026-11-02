@@ -235,9 +235,29 @@ export function useChat() {
     [selectedId, selectedTopic, isStreaming, awaitingFeedback],
   )
 
+  const terminateSession = useCallback(
+    async (sid) => {
+      const targetId = sid || selectedId
+      if (!targetId) return null
+      try {
+        const { data } = await api.post(`/chat/sessions/${targetId}/terminate`)
+        setSessions((s) => s.map((item) => (item.id === targetId ? data : item)))
+        toast.success('Session terminated. Analytics summary saved permanently!')
+        return data
+      } catch (e) {
+        toast.error(e.response?.data?.detail || 'Could not terminate session')
+        throw e
+      }
+    },
+    [selectedId],
+  )
+
+  const currentSession = sessions.find((s) => s.id === selectedId)
+
   return {
     sessions,
     selectedId,
+    currentSession,
     selectedTopic,
     setSelectedTopic,
     messages,
@@ -249,6 +269,7 @@ export function useChat() {
     selectSession,
     newSession,
     sendMessage,
+    terminateSession,
     recordFeedback,
   }
 }

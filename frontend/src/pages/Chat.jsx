@@ -21,12 +21,24 @@ export default function Chat() {
     selectSession,
     newSession,
     sendMessage,
+    terminateSession,
     recordFeedback,
   } = useChat()
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const currentSession = sessions.find((s) => s.id === selectedId)
+  const isTerminated = currentSession?.status === 'terminated'
   const isEmpty = !selectedId || allMessagesCount === 0
+
+  const handleTerminateSession = () => {
+    if (!currentSession) return
+    const confirmed = window.confirm(
+      'Are you sure you want to end this chat session? This will finalize all analytical metrics and archive the session summary.',
+    )
+    if (confirmed) {
+      terminateSession(currentSession.id)
+    }
+  }
 
   return (
     <div className="flex h-full">
@@ -50,8 +62,10 @@ export default function Chat() {
           topicCounts={topicCounts}
           allMessagesCount={allMessagesCount}
           selectedTopic={selectedTopic}
+          sessionStatus={currentSession?.status || 'active'}
           onSelectTopic={setSelectedTopic}
           onOpenSidebar={() => setSidebarOpen(true)}
+          onTerminateSession={handleTerminateSession}
         />
 
         {isEmpty ? (
@@ -71,6 +85,7 @@ export default function Chat() {
           onSend={sendMessage}
           isStreaming={isStreaming}
           awaitingFeedback={awaitingFeedback}
+          isTerminated={isTerminated}
           selectedTopic={selectedTopic}
           onClearTopic={() => setSelectedTopic(null)}
         />
