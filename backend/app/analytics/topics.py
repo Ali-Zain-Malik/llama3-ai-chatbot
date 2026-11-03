@@ -2,8 +2,9 @@
 
 Treats each session as one document (concatenated user messages), embeds
 those documents with Ollama nomic-embed-text, clusters those vectors,
-and labels each cluster by its semantic topic.
+and labels each cluster by voting from member sessions' actual topics.
 """
+from collections import Counter
 import logging
 from typing import Any
 
@@ -12,7 +13,6 @@ from bson import ObjectId
 
 from app.models.chat import MESSAGES_COLLECTION
 from app.services.embedding_service import get_embedding
-from app.services.vector_service import classify_topic
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ async def classify_topics(
         user_id: If provided, restrict to this user's sessions.
         n_clusters: Desired number of clusters; capped at the number of
             sessions actually available.
-        top_terms: Number of centroid terms to use as the cluster label.
+        top_terms: Number of centroid terms to use as the cluster label in TF-IDF.
 
     Returns a dict with shape:
         {
@@ -59,15 +59,24 @@ async def classify_topics(
     pipeline = [
         {"$match": match},
         {"$sort": {"ts": 1}},
-        {"$group": {"_id": "$session_id", "text": {"$push": "$content"}}},
+        {
+            "$group": {
+                "_id": "$session_id",
+                "text": {"$push": "$content"},
+                "topics": {"$push": "$topic"},
+            }
+        },
     ]
 
     sessions: list[dict[str, str]] = []
+    session_topics: dict[str, list[str]] = {}
     async for row in db[MESSAGES_COLLECTION].aggregate(pipeline):
-        joined = " ".join(row["text"]).strip()
+        joined = " ".join(row.get("text", [])).strip()
         if len(joined) < MIN_TEXT_LEN:
             continue
-        sessions.append({"session_id": str(row["_id"]), "text": joined})
+        sid = str(row["_id"])
+        sessions.append({"session_id": sid, "text": joined})
+        session_topics[sid] = [t for t in row.get("topics", []) if t]
 
     if not sessions:
         return _empty_result()
@@ -90,14 +99,24 @@ async def classify_topics(
     if matrix is not None:
         km = KMeans(n_clusters=actual_k, random_state=42, n_init=10)
         labels = km.fit_predict(matrix).tolist()
-        centers = km.cluster_centers_
 
         clusters: list[dict[str, Any]] = []
         for cid in range(actual_k):
-            center_vec = centers[cid].tolist()
-            # Classify cluster center using vector topic anchor similarity
-            label = await classify_topic("", embedding=center_vec)
             member_sids = [s["session_id"] for s, l in zip(sessions, labels) if l == cid]
+
+            # Label cluster by voting most frequent topic from member sessions (Item 2 fix)
+            topic_counts = Counter(
+                t for sid in member_sids for t in session_topics.get(sid, [])
+                if t and t not in ("General", "General > Discussion")
+            )
+            if not topic_counts:
+                topic_counts = Counter(
+                    t for sid in member_sids for t in session_topics.get(sid, []) if t
+                )
+
+            most_common = topic_counts.most_common(1)
+            label = most_common[0][0] if most_common else f"Topic Cluster {cid + 1}"
+
             clusters.append(
                 {
                     "id": cid,
@@ -141,8 +160,20 @@ async def classify_topics(
         center = centers[cid]
         top_idx = center.argsort()[::-1][:top_terms]
         top_words = [feature_names[i] for i in top_idx if center[i] > 0]
-        label = " · ".join(top_words) if top_words else f"Topic {cid + 1}"
         member_sids = [s["session_id"] for s, l in zip(sessions, labels) if l == cid]
+
+        # Prioritize member topics if available, else TF-IDF top terms
+        topic_counts = Counter(
+            t for sid in member_sids for t in session_topics.get(sid, [])
+            if t and t not in ("General", "General > Discussion")
+        )
+        if topic_counts:
+            label = topic_counts.most_common(1)[0][0]
+        elif top_words:
+            label = " · ".join(top_words)
+        else:
+            label = f"Topic {cid + 1}"
+
         clusters.append(
             {
                 "id": cid,

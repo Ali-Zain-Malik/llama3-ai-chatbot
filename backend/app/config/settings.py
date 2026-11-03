@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     rag_similarity_threshold: float = 0.55
 
     cors_origins: str = "http://localhost:5173"
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_jwt_secret(cls, v: str, info: ValidationInfo) -> str:
+        if v.lower().startswith("change-me"):
+            app_env = (info.data.get("app_env") or "development").lower()
+            if app_env not in ("development", "test"):
+                raise ValueError("JWT_SECRET must not use placeholder 'change-me' in production")
+        return v
 
     @property
     def cors_origin_list(self) -> list[str]:

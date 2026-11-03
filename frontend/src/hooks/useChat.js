@@ -6,7 +6,7 @@ import { useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import { api } from '../api/client'
 import { store } from '../redux/store'
-import { selectIsAuthenticated } from '../redux/authSlice'
+import { logout, selectIsAuthenticated } from '../redux/authSlice'
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
@@ -39,7 +39,7 @@ export function useChat() {
     return acc
   }, {})
 
-  const lastMsg = messages[messages.length - 1]
+  const lastMsg = allMessages[allMessages.length - 1]
   const awaitingFeedback =
     !isStreaming &&
     lastMsg?.role === 'assistant' &&
@@ -164,6 +164,9 @@ export function useChat() {
         })
 
         if (!response.ok) {
+          if (response.status === 401) {
+            store.dispatch(logout())
+          }
           const err = await response.json().catch(() => ({}))
           throw new Error(err.detail || 'Send failed')
         }
@@ -171,6 +174,7 @@ export function useChat() {
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
+        let finished = false
 
         while (true) {
           const { value, done } = await reader.read()
@@ -195,6 +199,7 @@ export function useChat() {
                 ),
               }))
             } else if (event.done) {
+              finished = true
               setMessagesBySession((m) => ({
                 ...m,
                 [sid]: (m[sid] ?? []).map((msg) => {
@@ -219,6 +224,10 @@ export function useChat() {
               throw new Error(event.error)
             }
           }
+        }
+
+        if (!finished) {
+          throw new Error('Connection closed before the reply finished')
         }
       } catch (e) {
         toast.error(e.message || 'Send failed')

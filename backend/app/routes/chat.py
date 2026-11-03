@@ -3,7 +3,6 @@ import logging
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
@@ -23,11 +22,13 @@ from app.services.embedding_service import get_embedding
 from app.services.llama_service import LlamaError, stream_chat_complete
 from app.services.vector_service import (
     classify_topic,
+    delete_message_vectors,
     index_message,
     index_turn_pair,
     query_cross_session_context,
     query_relevant_context,
 )
+from app.utils.mongo import to_object_id as _oid
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -38,13 +39,6 @@ BASE_SYSTEM_PROMPT = (
 )
 
 SLIDING_WINDOW_MESSAGES = 6  # Last 3 Q&A turns kept in immediate chronological history
-
-
-def _oid(value: str) -> ObjectId:
-    try:
-        return ObjectId(value)
-    except InvalidId as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid id") from exc
 
 
 def _session_out(doc: dict) -> SessionOut:
@@ -187,8 +181,8 @@ async def terminate_session(
     messages = [doc async for doc in db[MESSAGES_COLLECTION].find({"session_id": s_oid, "user_id": u_oid})]
     feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find({"session_id": s_oid, "user_id": u_oid})]
 
-    # Compute metrics using the analytics engine
-    metrics = compute_metrics_from_db([session], messages, feedbacks)
+    # Compute genuine metrics using the analytics engine (allow_baseline is strictly False!)
+    metrics = compute_metrics_from_db([session], messages, feedbacks, allow_baseline=False)
 
     analytics_summary = {
         "terminated_at": datetime.now(timezone.utc).isoformat(),
@@ -197,7 +191,7 @@ async def terminate_session(
         "avg_response_time_ms": metrics["kpis"]["avg_response_time_ms"],
         "avg_rating": metrics["kpis"]["avg_rating"],
         "topic_breakdown": {t: d["count"] for t, d in metrics["topics"].items() if d["count"] > 0},
-        "phase_accuracies": {p: d["accuracy_pct"] for p, d in metrics["phases"].items()},
+        "phase_accuracies": {p: d["accuracy_pct"] for p, d in metrics["phases"].items() if d.get("accuracy_pct") is not None},
     }
 
     now = datetime.now(timezone.utc)
@@ -326,125 +320,143 @@ async def send_message(
     history.append({"role": "user", "content": payload.content})
 
     async def event_stream():
-        full_reply: list[str] = []
+        completed = False
+        assistant_msg_id = None
         try:
+            full_reply: list[str] = []
             async for token in stream_chat_complete(history):
                 full_reply.append(token)
                 yield f"data: {_json.dumps({'t': token})}\n\n"
-        except LlamaError as exc:
-            logger.exception("Ollama streaming failed")
-            await db[MESSAGES_COLLECTION].delete_one({"_id": user_msg["_id"]})
-            yield f"data: {_json.dumps({'error': str(exc)})}\n\n"
-            return
 
-        reply_ts = datetime.now(timezone.utc)
-        response_time_ms = int((reply_ts - now).total_seconds() * 1000)
-        content = "".join(full_reply)
+            reply_ts = datetime.now(timezone.utc)
+            response_time_ms = int((reply_ts - now).total_seconds() * 1000)
+            content = "".join(full_reply)
 
-        # 7. Context-aware two-tiered topic classification + vector semantic clustering
-        existing_topics: list[str] = session.get("topics") or []
-        current_topic = await classify_topic(
-            text=payload.content,
-            existing_topics=existing_topics,
-            assistant_reply=content[:250],
-            active_topic=active_topic,
-            embedding=user_embedding,
-        )
+            # 7. Context-aware two-tiered topic classification + vector semantic clustering
+            existing_topics: list[str] = session.get("topics") or []
+            current_topic = await classify_topic(
+                text=payload.content,
+                existing_topics=existing_topics,
+                assistant_reply=content[:250],
+                active_topic=active_topic,
+            )
 
-        # 8. Update user message topic in MongoDB
-        await db[MESSAGES_COLLECTION].update_one(
-            {"_id": user_msg["_id"]},
-            {"$set": {"topic": current_topic}},
-        )
-        user_msg["topic"] = current_topic
+            # 8. Update user message topic in MongoDB
+            await db[MESSAGES_COLLECTION].update_one(
+                {"_id": user_msg["_id"]},
+                {"$set": {"topic": current_topic}},
+            )
+            user_msg["topic"] = current_topic
 
-        # 9. Persist assistant message in MongoDB with topic and latency
-        assistant_msg: dict = {
-            "session_id": session["_id"],
-            "user_id": _oid(user.id),
-            "role": "assistant",
-            "content": content,
-            "topic": current_topic,
-            "ts": reply_ts,
-            "response_time_ms": response_time_ms,
-        }
-        result = await db[MESSAGES_COLLECTION].insert_one(assistant_msg)
-        assistant_msg["_id"] = result.inserted_id
-
-        # 10. Update topic groups on session document
-        topic_groups: list[dict] = session.get("topic_groups") or []
-        group_found = False
-        for g in topic_groups:
-            if g.get("topic") == current_topic:
-                g["message_ids"] = g.get("message_ids", []) + [user_msg["_id"], assistant_msg["_id"]]
-                g["count"] = len(g["message_ids"])
-                g["updated_at"] = reply_ts
-                group_found = True
-                break
-        if not group_found:
-            topic_groups.append({
+            # 9. Persist assistant message in MongoDB with topic and latency
+            assistant_msg: dict = {
+                "session_id": session["_id"],
+                "user_id": _oid(user.id),
+                "role": "assistant",
+                "content": content,
                 "topic": current_topic,
-                "message_ids": [user_msg["_id"], assistant_msg["_id"]],
-                "count": 2,
-                "created_at": reply_ts,
+                "ts": reply_ts,
+                "response_time_ms": response_time_ms,
+            }
+            result = await db[MESSAGES_COLLECTION].insert_one(assistant_msg)
+            assistant_msg["_id"] = result.inserted_id
+            assistant_msg_id = assistant_msg["_id"]
+
+            # 10. Update topic groups on session document
+            topic_groups: list[dict] = session.get("topic_groups") or []
+            group_found = False
+            for g in topic_groups:
+                if g.get("topic") == current_topic:
+                    g["message_ids"] = g.get("message_ids", []) + [user_msg["_id"], assistant_msg["_id"]]
+                    g["count"] = len(g["message_ids"])
+                    g["updated_at"] = reply_ts
+                    group_found = True
+                    break
+            if not group_found:
+                topic_groups.append({
+                    "topic": current_topic,
+                    "message_ids": [user_msg["_id"], assistant_msg["_id"]],
+                    "count": 2,
+                    "created_at": reply_ts,
+                    "updated_at": reply_ts,
+                })
+
+            updated_topics = list(dict.fromkeys(existing_topics + [current_topic]))
+
+            session_update: dict = {
                 "updated_at": reply_ts,
+                "title": _autotitle(payload.content) if is_first_message else session["title"],
+                "topic_label": current_topic,
+                "topics": updated_topics,
+                "topic_groups": topic_groups,
+            }
+            await db[SESSIONS_COLLECTION].update_one(
+                {"_id": session["_id"]},
+                {"$set": session_update},
+            )
+            session.update(session_update)
+
+            # 11. Index individual messages AND combined turn pair into ChromaDB
+            try:
+                await index_message(
+                    user_id=user.id,
+                    session_id=str(session["_id"]),
+                    message_id=str(user_msg["_id"]),
+                    role="user",
+                    content=user_msg["content"],
+                    topic=current_topic,
+                    timestamp=now.isoformat(),
+                    embedding=user_embedding,
+                )
+                await index_message(
+                    user_id=user.id,
+                    session_id=str(session["_id"]),
+                    message_id=str(assistant_msg["_id"]),
+                    role="assistant",
+                    content=assistant_msg["content"],
+                    topic=current_topic,
+                    timestamp=reply_ts.isoformat(),
+                )
+                await index_turn_pair(
+                    user_id=user.id,
+                    session_id=str(session["_id"]),
+                    user_message_id=str(user_msg["_id"]),
+                    assistant_message_id=str(assistant_msg["_id"]),
+                    user_content=user_msg["content"],
+                    assistant_content=assistant_msg["content"],
+                    topic=current_topic,
+                    timestamp=reply_ts.isoformat(),
+                )
+            except Exception as exc:
+                logger.error("Failed to index message pair in ChromaDB: %s", exc)
+
+            final = _json.dumps({
+                "done": True,
+                "user_message": _message_out(user_msg).model_dump(mode="json"),
+                "assistant_message": _message_out(assistant_msg).model_dump(mode="json"),
+                "session": _session_out(session).model_dump(mode="json"),
             })
+            completed = True
+            yield f"data: {final}\n\n"
 
-        updated_topics = list(dict.fromkeys(existing_topics + [current_topic]))
-
-        session_update: dict = {
-            "updated_at": reply_ts,
-            "title": _autotitle(payload.content) if is_first_message else session["title"],
-            "topic_label": current_topic,
-            "topics": updated_topics,
-            "topic_groups": topic_groups,
-        }
-        await db[SESSIONS_COLLECTION].update_one(
-            {"_id": session["_id"]},
-            {"$set": session_update},
-        )
-        session.update(session_update)
-
-        # 11. Index individual messages (with chunking) AND combined Q&A turn-pair in ChromaDB
-        try:
-            await index_message(
-                user_id=user.id,
-                session_id=str(session["_id"]),
-                message_id=str(user_msg["_id"]),
-                role="user",
-                content=user_msg["content"],
-                topic=current_topic,
-                timestamp=now.isoformat(),
-                embedding=user_embedding,
-            )
-            await index_message(
-                user_id=user.id,
-                session_id=str(session["_id"]),
-                message_id=str(assistant_msg["_id"]),
-                role="assistant",
-                content=assistant_msg["content"],
-                topic=current_topic,
-                timestamp=reply_ts.isoformat(),
-            )
-            await index_turn_pair(
-                user_id=user.id,
-                session_id=str(session["_id"]),
-                user_message_id=str(user_msg["_id"]),
-                assistant_message_id=str(assistant_msg["_id"]),
-                user_content=user_msg["content"],
-                assistant_content=assistant_msg["content"],
-                topic=current_topic,
-                timestamp=reply_ts.isoformat(),
-            )
+        except LlamaError as exc:
+            logger.exception("Ollama streaming failed: %s", exc)
+            yield f"data: {_json.dumps({'error': str(exc)})}\n\n"
         except Exception as exc:
-            logger.error("Failed to index message pair in ChromaDB: %s", exc)
-
-        final = _json.dumps({
-            "done": True,
-            "user_message": _message_out(user_msg).model_dump(mode="json"),
-            "assistant_message": _message_out(assistant_msg).model_dump(mode="json"),
-            "session": _session_out(session).model_dump(mode="json"),
-        })
-        yield f"data: {final}\n\n"
+            logger.exception("send_message failed unexpectedly: %s", exc)
+            yield f"data: {_json.dumps({'error': 'An internal error occurred while processing the reply'})}\n\n"
+        finally:
+            # Clean up dangling user or assistant messages if streaming failed or connection aborted (Item 6 & 17)
+            if not completed:
+                logger.warning("Streaming did not complete. Cleaning up incomplete message records...")
+                try:
+                    await db[MESSAGES_COLLECTION].delete_one({"_id": user_msg["_id"]})
+                    ids_to_clean = [str(user_msg["_id"])]
+                    if assistant_msg_id:
+                        await db[MESSAGES_COLLECTION].delete_one({"_id": assistant_msg_id})
+                        ids_to_clean.append(str(assistant_msg_id))
+                    await delete_message_vectors(ids_to_clean)
+                except Exception as cleanup_err:
+                    logger.error("Error cleaning up aborted message records: %s", cleanup_err)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth.dependencies import get_current_user
@@ -14,11 +13,7 @@ from app.schemas.feedback import FeedbackOut, FeedbackRequest
 router = APIRouter(prefix="/feedback", tags=["feedback"])
 
 
-def _oid(value: str) -> ObjectId:
-    try:
-        return ObjectId(value)
-    except InvalidId as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid id") from exc
+from app.utils.mongo import to_object_id as _oid
 
 
 def _feedback_out(doc: dict) -> FeedbackOut:

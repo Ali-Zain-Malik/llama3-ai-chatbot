@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from pathlib import Path
@@ -13,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 _client: Any = None
 _collection: Any = None
+
+# In-memory cache for topic string vector embeddings to accelerate post-stream processing (FR15)
+_TOPIC_EMB_CACHE: dict[str, list[float]] = {}
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -45,12 +49,18 @@ async def init_vector_db() -> None:
 
     persist_dir = str(_get_persist_directory())
     logger.info("Initializing ChromaDB persistent client at %s", persist_dir)
-    _client = chromadb.PersistentClient(path=persist_dir)
-    _collection = _client.get_or_create_collection(
-        name="chat_messages",
-        metadata={"hnsw:space": "cosine"},
-    )
-    logger.info("ChromaDB collection 'chat_messages' ready (current count: %d)", _collection.count())
+
+    def _init_chroma():
+        client = chromadb.PersistentClient(path=persist_dir)
+        collection = client.get_or_create_collection(
+            name="chat_messages",
+            metadata={"hnsw:space": "cosine"},
+        )
+        return client, collection
+
+    _client, _collection = await asyncio.to_thread(_init_chroma)
+    count = await asyncio.to_thread(_collection.count)
+    logger.info("ChromaDB collection 'chat_messages' ready (current count: %d)", count)
 
 
 def _normalize_hierarchy_label(raw: str) -> str:
@@ -144,7 +154,8 @@ async def extract_ai_topic(
             "num_predict": 16,
         },
     }
-    timeout = httpx.Timeout(connect=5.0, read=45.0, write=10.0, pool=5.0)
+    # 12s read timeout prevents delaying the SSE done event on slow LLM instances (Item 5)
+    timeout = httpx.Timeout(connect=3.0, read=12.0, write=5.0, pool=3.0)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, json=payload)
@@ -155,9 +166,19 @@ async def extract_ai_topic(
                     if 3 <= len(formatted) <= 50:
                         return formatted
     except Exception as exc:
-        logger.warning("Dynamic AI topic extraction failed (%s: %s), using fallback", type(exc).__name__, exc)
+        logger.warning("Dynamic AI topic extraction timed out or failed (%s), using fallback", exc)
 
     return _heuristic_fallback(prompt, active_topic=active_topic)
+
+
+async def _get_cached_topic_embedding(topic: str) -> list[float]:
+    """Retrieve or compute a cached vector embedding for a topic label."""
+    norm = topic.strip()
+    if norm in _TOPIC_EMB_CACHE:
+        return _TOPIC_EMB_CACHE[norm]
+    emb = await get_embedding(norm)
+    _TOPIC_EMB_CACHE[norm] = emb
+    return emb
 
 
 async def cluster_or_reuse_topic(
@@ -179,14 +200,14 @@ async def cluster_or_reuse_topic(
             return existing
 
     try:
-        cand_emb = await get_embedding(candidate_topic)
+        cand_emb = await _get_cached_topic_embedding(candidate_topic)
         best_topic = candidate_topic
         highest_sim = -1.0
 
         cand_cat = cand_norm.split(">")[0].strip() if ">" in cand_norm else ""
 
         for existing in existing_topics:
-            existing_emb = await get_embedding(existing)
+            existing_emb = await _get_cached_topic_embedding(existing)
             sim = _cosine_similarity(cand_emb, existing_emb)
             ex_cat = existing.lower().split(">")[0].strip() if ">" in existing else ""
             effective_sim = sim + (0.04 if cand_cat and cand_cat == ex_cat else 0.0)
@@ -213,7 +234,6 @@ async def classify_topic(
     existing_topics: list[str] | None = None,
     assistant_reply: str = "",
     active_topic: str | None = None,
-    embedding: list[float] | None = None,
 ) -> str:
     """Classify the topic of a conversation turn using context-aware AI extraction + vector clustering."""
     clean = text.strip()
@@ -243,7 +263,7 @@ async def index_message(
     timestamp: str,
     embedding: list[float] | None = None,
 ) -> None:
-    """Upsert a message (with automatic semantic chunking for long texts) into ChromaDB."""
+    """Upsert a message (with automatic semantic chunking for long texts) into ChromaDB non-blockingly."""
     global _collection
     if _collection is None:
         logger.warning("ChromaDB collection is not initialized; skipping indexing of message %s", message_id)
@@ -294,7 +314,8 @@ async def index_message(
         return
 
     try:
-        _collection.upsert(
+        await asyncio.to_thread(
+            _collection.upsert,
             ids=ids,
             embeddings=embeddings,
             documents=documents,
@@ -315,7 +336,7 @@ async def index_turn_pair(
     topic: str,
     timestamp: str,
 ) -> None:
-    """Index a combined Q&A turn pair so RAG retrieval returns the complete question-and-answer unit."""
+    """Index a combined Q&A turn pair into ChromaDB non-blockingly."""
     global _collection
     if _collection is None:
         return
@@ -330,7 +351,8 @@ async def index_turn_pair(
 
     try:
         emb = await get_embedding(combined_doc)
-        _collection.upsert(
+        await asyncio.to_thread(
+            _collection.upsert,
             ids=[pair_id],
             embeddings=[emb],
             documents=[combined_doc],
@@ -351,6 +373,23 @@ async def index_turn_pair(
         logger.warning("Failed to index turn pair %s: %s", pair_id, exc)
 
 
+async def delete_message_vectors(message_ids: list[str]) -> None:
+    """Safely purge vectors associated with message IDs from ChromaDB non-blockingly (Item 17)."""
+    global _collection
+    if _collection is None or not message_ids:
+        return
+
+    for mid in message_ids:
+        try:
+            await asyncio.to_thread(_collection.delete, where={"parent_message_id": str(mid)})
+        except Exception as exc:
+            logger.debug("Vector deletion by parent_message_id %s skipped/failed: %s", mid, exc)
+        try:
+            await asyncio.to_thread(_collection.delete, where={"user_message_id": str(mid)})
+        except Exception as exc:
+            logger.debug("Vector deletion by user_message_id %s skipped/failed: %s", mid, exc)
+
+
 async def query_relevant_context(
     user_id: str,
     session_id: str,
@@ -360,9 +399,13 @@ async def query_relevant_context(
     exclude_message_ids: list[str] | None = None,
     topic_filter: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Query ChromaDB for semantically relevant past messages/turns within this session."""
+    """Query ChromaDB for semantically relevant past messages/turns within this session non-blockingly."""
     global _collection
-    if _collection is None or _collection.count() == 0:
+    if _collection is None:
+        return []
+
+    collection_count = await asyncio.to_thread(_collection.count)
+    if collection_count == 0:
         return []
 
     where_conditions: list[dict[str, Any]] = [
@@ -372,10 +415,13 @@ async def query_relevant_context(
     if topic_filter:
         where_conditions.append({"topic": str(topic_filter)})
 
+    n_fetch = min(max(top_k * 3, 10) + len(exclude_message_ids or []), collection_count)
+
     try:
-        results = _collection.query(
+        results = await asyncio.to_thread(
+            _collection.query,
             query_embeddings=[query_embedding],
-            n_results=min(max(top_k * 3, 10) + len(exclude_message_ids or []), _collection.count()),
+            n_results=n_fetch,
             where={"$and": where_conditions},
         )
     except Exception as exc:
@@ -431,15 +477,22 @@ async def query_cross_session_context(
     top_k: int = 2,
     similarity_threshold: float = 0.48,
 ) -> list[dict[str, Any]]:
-    """Query ChromaDB across the user's previous chat sessions for relevant long-term memory recall."""
+    """Query ChromaDB across user's previous sessions for relevant long-term memory non-blockingly."""
     global _collection
-    if _collection is None or _collection.count() == 0:
+    if _collection is None:
         return []
 
+    collection_count = await asyncio.to_thread(_collection.count)
+    if collection_count == 0:
+        return []
+
+    n_fetch = min(top_k * 3, collection_count)
+
     try:
-        results = _collection.query(
+        results = await asyncio.to_thread(
+            _collection.query,
             query_embeddings=[query_embedding],
-            n_results=min(top_k * 3, _collection.count()),
+            n_results=n_fetch,
             where={
                 "$and": [
                     {"user_id": str(user_id)},

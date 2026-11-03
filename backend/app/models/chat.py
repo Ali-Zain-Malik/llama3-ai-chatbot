@@ -27,4 +27,3 @@ messages:
 
 SESSIONS_COLLECTION = "chat_sessions"
 MESSAGES_COLLECTION = "messages"
-TOPIC_GROUPS_COLLECTION = "topic_groups"

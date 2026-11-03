@@ -1,14 +1,19 @@
 """Analytics endpoints — return Plotly figure JSON ready to render."""
-import json
 import logging
+from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
-from bson import ObjectId
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from plotly.subplots import make_subplots
 
 from app.analytics.engine import (
+    BRAND_PRIMARY,
+    BRAND_SECONDARY,
+    BRAND_TERTIARY,
+    _apply_theme,
+    _empty_fig,
+    _fig_to_dict,
     compute_metrics_from_db,
     generate_analytical_tables,
     generate_plotly_graphs,
@@ -17,63 +22,23 @@ from app.analytics.engine import (
 from app.analytics.topics import classify_topics
 from app.auth.dependencies import get_current_user
 from app.database import get_db
-from app.models.chat import MESSAGES_COLLECTION
 from app.models.chat import MESSAGES_COLLECTION, SESSIONS_COLLECTION
 from app.models.feedback import FEEDBACK_COLLECTION
 from app.schemas.auth import UserPublic
+from app.utils.mongo import to_object_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
-BRAND_PRIMARY = "#7c3aed"
-BRAND_SECONDARY = "#a78bfa"
-BRAND_TERTIARY = "#c4b5fd"
-TEXT_COLOR = "#e4e4e7"
 
-
-def _fig_to_dict(fig: go.Figure) -> dict:
-    return json.loads(fig.to_json())
-
-
-def _apply_theme(fig: go.Figure, title: str) -> None:
-    fig.update_layout(
-        title=title,
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        font={"color": TEXT_COLOR},
-        margin={"l": 50, "r": 30, "t": 60, "b": 60},
-    )
-    fig.update_xaxes(gridcolor="rgba(255,255,255,0.05)", zeroline=False)
-    fig.update_yaxes(gridcolor="rgba(255,255,255,0.05)", zeroline=False)
-
-
-def _empty_fig(title: str) -> dict:
-    fig = go.Figure()
-    _apply_theme(fig, title)
-    fig.add_annotation(
-        text="No data yet",
-        showarrow=False,
-        x=0.5,
-        y=0.5,
-        xref="paper",
-        yref="paper",
-        font={"color": "#71717a", "size": 14},
-    )
-    fig.update_xaxes(visible=False)
-    fig.update_yaxes(visible=False)
-    return _fig_to_dict(fig)
-
-
-@router.get("/dashboard-summary")
-async def dashboard_summary(
+async def _fetch_analytics_data(
+    user_id: str,
     session_id: str | None = None,
-    user: UserPublic = Depends(get_current_user),
-) -> dict:
-    """Retrieve high-level KPIs, 4 analytical tables, and session metadata (FR14, FR17, FR18, FR19)."""
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Helper to fetch and validate scoped sessions, messages, and feedback for a user."""
     db = get_db()
-    u_oid = ObjectId(user.id)
+    u_oid = to_object_id(user_id, "user_id")
 
-    # Fetch all user sessions for the filter dropdown
     sessions_cursor = db[SESSIONS_COLLECTION].find({"user_id": u_oid}).sort("updated_at", -1)
     all_sessions = [
         {
@@ -86,19 +51,33 @@ async def dashboard_summary(
         async for s in sessions_cursor
     ]
 
-    msg_query: dict = {"user_id": u_oid}
-    fb_query: dict = {"user_id": u_oid}
+    msg_query: dict[str, Any] = {"user_id": u_oid}
+    fb_query: dict[str, Any] = {"user_id": u_oid}
+
     if session_id:
-        s_oid = ObjectId(session_id)
+        s_oid = to_object_id(session_id, "session_id")
         msg_query["session_id"] = s_oid
         fb_query["session_id"] = s_oid
 
     messages = [doc async for doc in db[MESSAGES_COLLECTION].find(msg_query)]
     feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find(fb_query)]
 
-    # Compute comprehensive metrics
     target_sessions = [s for s in all_sessions if s["id"] == session_id] if session_id else all_sessions
-    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks)
+    return all_sessions, target_sessions, messages, feedbacks
+
+
+@router.get("/dashboard-summary")
+async def dashboard_summary(
+    session_id: str | None = None,
+    demo: bool = Query(False, description="Opt-in to view academic benchmark baseline demonstration data"),
+    user: UserPublic = Depends(get_current_user),
+) -> dict:
+    """Retrieve high-level KPIs, 4 analytical tables, and session metadata (FR14, FR17, FR18, FR19)."""
+    all_sessions, target_sessions, messages, feedbacks = await _fetch_analytics_data(
+        user_id=user.id, session_id=session_id
+    )
+
+    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks, allow_baseline=demo)
     tables = generate_analytical_tables(metrics)
 
     return {
@@ -113,25 +92,15 @@ async def dashboard_summary(
 @router.get("/graphs")
 async def get_analytics_graphs(
     session_id: str | None = None,
+    demo: bool = Query(False, description="Opt-in to view academic benchmark baseline demonstration data"),
     user: UserPublic = Depends(get_current_user),
 ) -> dict:
     """Retrieve all 7 visual Plotly figures prescribed in FR20."""
-    db = get_db()
-    u_oid = ObjectId(user.id)
+    _, target_sessions, messages, feedbacks = await _fetch_analytics_data(
+        user_id=user.id, session_id=session_id
+    )
 
-    msg_query: dict = {"user_id": u_oid}
-    fb_query: dict = {"user_id": u_oid}
-    if session_id:
-        s_oid = ObjectId(session_id)
-        msg_query["session_id"] = s_oid
-        fb_query["session_id"] = s_oid
-
-    sessions = [doc async for doc in db[SESSIONS_COLLECTION].find({"user_id": u_oid})]
-    messages = [doc async for doc in db[MESSAGES_COLLECTION].find(msg_query)]
-    feedbacks = [doc async for doc in db[FEEDBACK_COLLECTION].find(fb_query)]
-
-    target_sessions = [s for s in sessions if str(s["_id"]) == session_id] if session_id else sessions
-    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks)
+    metrics = compute_metrics_from_db(target_sessions, messages, feedbacks, allow_baseline=demo)
     graphs = generate_plotly_graphs(metrics)
 
     return {
@@ -144,8 +113,9 @@ async def get_analytics_graphs(
 @router.get("/feedback-distribution")
 async def feedback_distribution(user: UserPublic = Depends(get_current_user)) -> dict:
     db = get_db()
+    u_oid = to_object_id(user.id, "user_id")
     rows: list[dict] = []
-    async for doc in db[FEEDBACK_COLLECTION].find({"user_id": ObjectId(user.id)}):
+    async for doc in db[FEEDBACK_COLLECTION].find({"user_id": u_oid}):
         rows.append(
             {
                 "rating": doc["rating"],
@@ -159,7 +129,8 @@ async def feedback_distribution(user: UserPublic = Depends(get_current_user)) ->
 
     df = pd.DataFrame(rows)
 
-    rating_counts = df["rating"].value_counts().reindex([1, 2, 3, 4, 5], fill_value=0)
+    # 4-star rating system (constrained 1 to 4)
+    rating_counts = df["rating"].value_counts().reindex([1, 2, 3, 4], fill_value=0)
     corr_order = ["correct", "partially", "incorrect"]
     corr_counts = df["correctness"].value_counts().reindex(corr_order, fill_value=0)
     len_order = ["short", "to_the_point", "lengthy"]
@@ -168,12 +139,12 @@ async def feedback_distribution(user: UserPublic = Depends(get_current_user)) ->
     fig = make_subplots(
         rows=1,
         cols=3,
-        subplot_titles=("Rating", "Correctness", "Length"),
+        subplot_titles=("Rating (1–4 Stars)", "Correctness", "Length"),
         horizontal_spacing=0.12,
     )
     fig.add_trace(
         go.Bar(
-            x=[str(i) for i in rating_counts.index],
+            x=[f"{i} Star" for i in rating_counts.index],
             y=rating_counts.values.tolist(),
             marker_color=BRAND_PRIMARY,
             showlegend=False,
@@ -236,9 +207,10 @@ async def topic_breakdown(user: UserPublic = Depends(get_current_user)) -> dict:
 @router.get("/message-volume")
 async def message_volume(user: UserPublic = Depends(get_current_user)) -> dict:
     db = get_db()
+    u_oid = to_object_id(user.id, "user_id")
     rows: list[dict] = []
     async for doc in db[MESSAGES_COLLECTION].find(
-        {"user_id": ObjectId(user.id)}, {"ts": 1, "role": 1}
+        {"user_id": u_oid}, {"ts": 1, "role": 1}
     ):
         rows.append({"ts": doc["ts"], "role": doc["role"]})
 

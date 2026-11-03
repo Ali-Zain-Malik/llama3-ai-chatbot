@@ -156,7 +156,7 @@ function SessionInsightsCard({ session, kpis, onClear }) {
         <div>
           <span className="text-zinc-500 block">Session Correctness</span>
           <span className="font-semibold text-emerald-400 mt-0.5 block">
-            {kpis.overall_correctness_pct !== undefined ? `${kpis.overall_correctness_pct}%` : '—'}
+            {kpis.overall_correctness_pct != null ? `${kpis.overall_correctness_pct}%` : '—'}
           </span>
         </div>
       </div>
@@ -183,10 +183,14 @@ export default function Analytics() {
   const [activeTab, setActiveTab] = useState('performance') // 'performance' | 'latency' | 'feedback' | 'all'
   const [showTables, setShowTables] = useState(true)
 
+  const demoParam = searchParams.get('demo') === 'true'
+
   const loadData = async (sid = currentSessionId) => {
     setLoading(true)
     try {
-      const params = sid ? { session_id: sid } : {}
+      const params = {}
+      if (sid) params.session_id = sid
+      if (demoParam) params.demo = true
       const [sumRes, graphsRes] = await Promise.all([
         api.get('/analytics/dashboard-summary', { params }),
         api.get('/analytics/graphs', { params }),
@@ -202,7 +206,7 @@ export default function Analytics() {
 
   useEffect(() => {
     loadData(currentSessionId)
-  }, [currentSessionId])
+  }, [currentSessionId, demoParam])
 
   const handleSessionChange = (e) => {
     const val = e.target.value
@@ -302,7 +306,7 @@ export default function Analytics() {
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <KpiCard
             title="Overall Correctness"
-            value={kpis.overall_correctness_pct !== undefined ? `${kpis.overall_correctness_pct}%` : '—'}
+            value={kpis.overall_correctness_pct != null ? `${kpis.overall_correctness_pct}%` : '—'}
             subtitle="Formula: (Correct + 0.5 × Partial) / Total"
             icon={CheckCircleIcon}
             colorClass="text-emerald-400"
@@ -310,21 +314,21 @@ export default function Analytics() {
           />
           <KpiCard
             title="Dialogue Volume"
-            value={kpis.total_turns ? `${kpis.total_turns} Turns` : '—'}
-            subtitle={`Spanning ${kpis.total_sessions || 1} conversation sessions`}
+            value={kpis.total_turns != null ? `${kpis.total_turns} Turns` : '—'}
+            subtitle={`Spanning ${kpis.total_sessions ?? 0} conversation sessions`}
             icon={ChartBarIcon}
             colorClass="text-brand-400"
           />
           <KpiCard
             title="Mean Response Latency"
-            value={kpis.avg_response_time_ms ? `${kpis.avg_response_time_ms} ms` : '—'}
+            value={kpis.avg_response_time_ms != null ? `${kpis.avg_response_time_ms} ms` : '—'}
             subtitle="Average inference & streaming response time"
             icon={ClockIcon}
             colorClass="text-sky-400"
           />
           <KpiCard
             title="User Satisfaction Rating"
-            value={kpis.avg_rating ? `${kpis.avg_rating} / 4.0` : '—'}
+            value={kpis.avg_rating != null ? `${kpis.avg_rating} / 4.0` : '—'}
             subtitle="Calculated over 4-star user feedback system"
             icon={StarIcon}
             colorClass="text-amber-400"
@@ -539,18 +543,26 @@ export default function Analytics() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-zinc-300">
-                    {(tables.topic_accuracy_table || []).map((row, idx) => (
-                      <tr key={idx} className="hover:bg-white/5 transition-colors">
-                        <td className="py-2.5 font-medium text-zinc-200">{row.topic}</td>
-                        <td className="py-2.5 text-center">{row.messages_count}</td>
-                        <td className="py-2.5 text-center text-emerald-400">{row.correct}</td>
-                        <td className="py-2.5 text-center text-amber-400">{row.partially_correct}</td>
-                        <td className="py-2.5 text-center text-rose-400">{row.incorrect}</td>
-                        <td className="py-2.5 text-right font-semibold text-brand-300">
-                          {row.accuracy_pct}
+                    {(tables.topic_accuracy_table || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-4 text-center text-zinc-500">
+                          No topic data recorded yet
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      tables.topic_accuracy_table.map((row, idx) => (
+                        <tr key={idx} className="hover:bg-white/5 transition-colors">
+                          <td className="py-2.5 font-medium text-zinc-200">{row.topic}</td>
+                          <td className="py-2.5 text-center">{row.messages_count}</td>
+                          <td className="py-2.5 text-center text-emerald-400">{row.correct}</td>
+                          <td className="py-2.5 text-center text-amber-400">{row.partially_correct}</td>
+                          <td className="py-2.5 text-center text-rose-400">{row.incorrect}</td>
+                          <td className="py-2.5 text-right font-semibold text-brand-300">
+                            {row.accuracy_pct}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
