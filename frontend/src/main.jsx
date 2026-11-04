@@ -9,21 +9,15 @@ import { store } from './redux/store'
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
 
-function Root() {
-  const app = (
-    <Provider store={store}>
-      <App />
-      <Toaster position="top-right" />
-    </Provider>
-  )
-  if (googleClientId) {
-    return <GoogleOAuthProvider clientId={googleClientId}>{app}</GoogleOAuthProvider>
-  }
-  return app
-}
+const app = (
+  <Provider store={store}>
+    <App />
+    <Toaster position="top-right" />
+  </Provider>
+)
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <Root />
+    {googleClientId ? <GoogleOAuthProvider clientId={googleClientId}>{app}</GoogleOAuthProvider> : app}
   </StrictMode>,
 )

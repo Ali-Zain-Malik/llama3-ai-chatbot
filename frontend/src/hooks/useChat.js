@@ -16,28 +16,13 @@ export function useChat() {
   const isAuth = useSelector(selectIsAuthenticated)
   const [sessions, setSessions] = useState([])
   const [selectedId, setSelectedId] = useState(null)
-  const [selectedTopic, setSelectedTopic] = useState(null)
+  const [viewTopic, setViewTopic] = useState(null)
   const [messagesBySession, setMessagesBySession] = useState({})
   const [feedbackBySession, setFeedbackBySession] = useState({})
   const [isStreaming, setIsStreaming] = useState(false)
 
   const allMessages = selectedId ? messagesBySession[selectedId] ?? [] : []
   const feedback = selectedId ? feedbackBySession[selectedId] ?? {} : {}
-
-  // Filter messages when a specific topic is selected in the UI
-  const messages = selectedTopic
-    ? allMessages.filter(
-        (m) => m.topic === selectedTopic || (typeof m.id === 'string' && m.id.startsWith('tmp-')),
-      )
-    : allMessages
-
-  // Compute topic counts across all messages in the active session
-  const topicCounts = allMessages.reduce((acc, m) => {
-    if (m.topic && !(typeof m.id === 'string' && m.id.startsWith('tmp-'))) {
-      acc[m.topic] = (acc[m.topic] || 0) + 1
-    }
-    return acc
-  }, {})
 
   const lastMsg = allMessages[allMessages.length - 1]
   const awaitingFeedback =
@@ -95,12 +80,20 @@ export function useChat() {
 
   const selectSession = useCallback((id) => {
     setSelectedId(id)
-    setSelectedTopic(null)
+    setViewTopic(null)
   }, [])
 
   const newSession = useCallback(() => {
     setSelectedId(null)
-    setSelectedTopic(null)
+    setViewTopic(null)
+  }, [])
+
+  const openTopic = useCallback((topic) => {
+    setViewTopic(topic)
+  }, [])
+
+  const closeTopic = useCallback(() => {
+    setViewTopic(null)
   }, [])
 
   const sendMessage = useCallback(
@@ -134,7 +127,6 @@ export function useChat() {
             session_id: sid,
             role: 'user',
             content: trimmed,
-            topic: selectedTopic || undefined,
             ts: nowIso,
           },
           {
@@ -142,7 +134,6 @@ export function useChat() {
             session_id: sid,
             role: 'assistant',
             content: '',
-            topic: selectedTopic || undefined,
             ts: nowIso,
           },
         ],
@@ -157,10 +148,7 @@ export function useChat() {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({
-            content: trimmed,
-            active_topic: selectedTopic || null,
-          }),
+          body: JSON.stringify({ content: trimmed }),
         })
 
         if (!response.ok) {
@@ -208,13 +196,6 @@ export function useChat() {
                   return msg
                 }),
               }))
-              if (
-                selectedTopic &&
-                event.assistant_message?.topic &&
-                event.assistant_message.topic !== selectedTopic
-              ) {
-                setSelectedTopic(event.assistant_message.topic)
-              }
               setSessions((s) => {
                 const idx = s.findIndex((x) => x.id === sid)
                 if (idx < 0) return s
@@ -241,7 +222,7 @@ export function useChat() {
         setIsStreaming(false)
       }
     },
-    [selectedId, selectedTopic, isStreaming, awaitingFeedback],
+    [selectedId, isStreaming, awaitingFeedback],
   )
 
   const terminateSession = useCallback(
@@ -267,11 +248,11 @@ export function useChat() {
     sessions,
     selectedId,
     currentSession,
-    selectedTopic,
-    setSelectedTopic,
-    messages,
+    viewTopic,
+    openTopic,
+    closeTopic,
+    messages: allMessages,
     allMessagesCount: allMessages.length,
-    topicCounts,
     feedback,
     isStreaming,
     awaitingFeedback,

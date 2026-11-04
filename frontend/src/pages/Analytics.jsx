@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import factoryMod from 'react-plotly.js/factory'
 import plotlyMod from 'plotly.js-dist-min'
@@ -185,12 +185,12 @@ export default function Analytics() {
 
   const demoParam = searchParams.get('demo') === 'true'
 
-  const loadData = async (sid = currentSessionId) => {
+  const loadData = useCallback(async (sid, demo) => {
     setLoading(true)
     try {
       const params = {}
       if (sid) params.session_id = sid
-      if (demoParam) params.demo = true
+      if (demo) params.demo = true
       const [sumRes, graphsRes] = await Promise.all([
         api.get('/analytics/dashboard-summary', { params }),
         api.get('/analytics/graphs', { params }),
@@ -202,11 +202,13 @@ export default function Analytics() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    loadData(currentSessionId)
-  }, [currentSessionId, demoParam])
+    // Fetch-on-parameter-change: showing the spinner before the request starts is intended here
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadData(currentSessionId, demoParam)
+  }, [loadData, currentSessionId, demoParam])
 
   const handleSessionChange = (e) => {
     const val = e.target.value
@@ -282,7 +284,7 @@ export default function Analytics() {
 
           <button
             type="button"
-            onClick={() => loadData(currentSessionId)}
+            onClick={() => loadData(currentSessionId, demoParam)}
             className="p-2 rounded-xl text-zinc-300 hover:bg-white/5 border border-white/5 hover:border-white/10 transition-colors cursor-pointer"
             title="Refresh analytics data"
           >

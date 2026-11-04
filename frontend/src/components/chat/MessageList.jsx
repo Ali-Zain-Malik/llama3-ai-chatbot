@@ -6,8 +6,6 @@ export default function MessageList({
   isStreaming,
   feedback,
   onFeedbackSaved,
-  selectedTopic,
-  onSelectTopic,
 }) {
   const bottomRef = useRef(null)
   const containerRef = useRef(null)
@@ -37,8 +35,6 @@ export default function MessageList({
             streaming={isStreaming && i === messages.length - 1 && m.role === 'assistant'}
             feedback={feedback?.[m.id]}
             onFeedbackSaved={onFeedbackSaved}
-            selectedTopic={selectedTopic}
-            onSelectTopic={onSelectTopic}
           />
         ))}
         <div ref={bottomRef} />

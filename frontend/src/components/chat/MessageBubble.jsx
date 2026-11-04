@@ -31,14 +31,13 @@ export default function MessageBubble({
   streaming,
   feedback,
   onFeedbackSaved,
-  selectedTopic,
-  onSelectTopic,
+  readOnly = false,
 }) {
   const user = useSelector(selectUser)
   const isUser = message.role === 'user'
   const isEmpty = !message.content || message.content.length === 0
   const isPersisted = typeof message.id === 'string' && !message.id.startsWith('tmp-')
-  const showFeedback = !isUser && !streaming && !isEmpty && isPersisted
+  const showFeedback = !readOnly && !isUser && !streaming && !isEmpty && isPersisted
   const formattedTopic = message.topic ? message.topic.replace(/\s*>\s*/g, ' › ') : null
 
   return (
@@ -50,19 +49,9 @@ export default function MessageBubble({
           {formattedTopic && (
             <>
               <span className="text-zinc-700">·</span>
-              <button
-                type="button"
-                onClick={() => onSelectTopic?.(selectedTopic === message.topic ? null : message.topic)}
-                className={cn(
-                  'normal-case tracking-normal px-1.5 py-0.2 rounded text-[10px] transition-colors cursor-pointer',
-                  selectedTopic === message.topic
-                    ? 'bg-brand-500/25 text-brand-300 ring-1 ring-brand-400/40'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 ring-1 ring-white/5',
-                )}
-                title={`Filter by ${formattedTopic}`}
-              >
+              <span className="normal-case tracking-normal px-1.5 py-0.2 rounded text-[10px] bg-zinc-900 text-zinc-400 ring-1 ring-white/5">
                 {formattedTopic}
-              </button>
+              </span>
             </>
           )}
         </div>

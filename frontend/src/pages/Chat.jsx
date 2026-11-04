@@ -4,17 +4,18 @@ import TopBar from '../components/layout/TopBar'
 import MessageList from '../components/chat/MessageList'
 import PromptInput from '../components/chat/PromptInput'
 import EmptyState from '../components/chat/EmptyState'
+import TopicHistory from '../components/chat/TopicHistory'
 import { useChat } from '../hooks/useChat'
 
 export default function Chat() {
   const {
     sessions,
     selectedId,
-    selectedTopic,
-    setSelectedTopic,
+    viewTopic,
+    openTopic,
+    closeTopic,
     messages,
     allMessagesCount,
-    topicCounts,
     feedback,
     isStreaming,
     awaitingFeedback,
@@ -45,7 +46,9 @@ export default function Chat() {
       <Sidebar
         sessions={sessions}
         selectedId={selectedId}
+        viewTopic={viewTopic}
         onSelect={selectSession}
+        onOpenTopic={openTopic}
         onNew={() => {
           newSession()
           setSidebarOpen(false)
@@ -59,16 +62,23 @@ export default function Chat() {
           title={currentSession?.title}
           topic={currentSession?.topic_label}
           topics={currentSession?.topics || []}
-          topicCounts={topicCounts}
           allMessagesCount={allMessagesCount}
-          selectedTopic={selectedTopic}
+          viewTopic={viewTopic}
           sessionStatus={currentSession?.status || 'active'}
-          onSelectTopic={setSelectedTopic}
+          onOpenTopic={openTopic}
+          onCloseTopic={closeTopic}
           onOpenSidebar={() => setSidebarOpen(true)}
           onTerminateSession={handleTerminateSession}
         />
 
-        {isEmpty ? (
+        {viewTopic && selectedId ? (
+          <TopicHistory
+            sessionId={selectedId}
+            topic={viewTopic}
+            onBack={closeTopic}
+            feedback={feedback}
+          />
+        ) : isEmpty ? (
           <EmptyState onPick={(prompt) => sendMessage(prompt)} />
         ) : (
           <MessageList
@@ -76,8 +86,6 @@ export default function Chat() {
             isStreaming={isStreaming}
             feedback={feedback}
             onFeedbackSaved={recordFeedback}
-            selectedTopic={selectedTopic}
-            onSelectTopic={setSelectedTopic}
           />
         )}
 
@@ -86,8 +94,9 @@ export default function Chat() {
           isStreaming={isStreaming}
           awaitingFeedback={awaitingFeedback}
           isTerminated={isTerminated}
-          selectedTopic={selectedTopic}
-          onClearTopic={() => setSelectedTopic(null)}
+          isViewingHistory={Boolean(viewTopic)}
+          viewTopicName={viewTopic?.name || ''}
+          onBackToChat={closeTopic}
         />
       </main>
     </div>
