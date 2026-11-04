@@ -38,16 +38,19 @@ class Settings(BaseSettings):
     chroma_persist_dir: str = "data/vector_db"
     rag_top_k: int = 3
     rag_similarity_threshold: float = 0.55
+    topic_reuse_threshold: float = 0.70
+    topic_candidate_count: int = 3
+    topic_fallback_threshold: float = 0.50
 
     cors_origins: str = "http://localhost:5173"
 
     @field_validator("jwt_secret")
     @classmethod
     def validate_jwt_secret(cls, v: str, info: ValidationInfo) -> str:
-        if v.lower().startswith("change-me"):
+        if v.lower().replace("_", "-").startswith("change-me"):
             app_env = (info.data.get("app_env") or "development").lower()
             if app_env not in ("development", "test"):
-                raise ValueError("JWT_SECRET must not use placeholder 'change-me' in production")
+                raise ValueError("JWT_SECRET must not use a 'change-me' placeholder outside development")
         return v
 
     @property

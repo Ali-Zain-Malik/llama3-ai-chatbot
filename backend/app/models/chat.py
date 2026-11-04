@@ -5,11 +5,22 @@ chat_sessions:
   _id:          ObjectId,
   user_id:      ObjectId,  # owner
   title:        str,
-  topic_label:  str,       # active/latest topic classified via vector embedding
-  topics:       list[str], # all distinct topics discussed in this session
-  topic_groups: list[dict],# [{"topic": str, "message_ids": [ObjectId], "count": int, "updated_at": datetime}]
+  topic_label:  str,       # active/latest topic name
+  topics:       list[dict],# [{id, name, turn_count, last_active_at}]
   created_at:   datetime,
   updated_at:   datetime,
+}
+
+session_topics:
+{
+  _id:         ObjectId,
+  session_id:  ObjectId,
+  user_id:     ObjectId,          # tenant scoping
+  name:        str,               # display "Category > Subcategory"
+  name_key:    str,               # normalized lowercase key; unique with session_id
+  centroid:    list[float],       # running mean vector (768-dim float array)
+  embed_count: int,               # number of prompt vectors incorporated in centroid
+  created_at:  datetime,
 }
 
 messages:
@@ -17,9 +28,11 @@ messages:
   _id:              ObjectId,
   session_id:       ObjectId,
   user_id:          ObjectId,  # denormalized for auth checks + indexing
+  turn_id:          ObjectId,  # shared by both user prompt & assistant reply
+  topic_id:         ObjectId,  # FK to session_topics._id
   role:             "user" | "assistant",
   content:          str,
-  topic:            str,       # semantic topic classified via vector embedding
+  topic:            str,       # denormalized topic name string for analytics
   ts:               datetime,
   response_time_ms: int,       # assistant messages only
 }
@@ -27,3 +40,4 @@ messages:
 
 SESSIONS_COLLECTION = "chat_sessions"
 MESSAGES_COLLECTION = "messages"
+TOPICS_COLLECTION = "session_topics"
